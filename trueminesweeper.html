@@ -1,0 +1,238 @@
+<a href="trueminesweeper.html" download>⬇️ Download Minesweeper</a>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Minesweeper</title>
+  <style>
+    body { font-family: sans-serif; padding: 20px; }
+    .grid { display: grid; gap: 2px; }
+    .cell {
+      width: 30px; height: 30px;
+      background: #ccc;
+      text-align: center;
+      line-height: 30px;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 14px;
+    }
+    .revealed { background: #eee; }
+    .controls, .leaderboard { margin-top: 20px; }
+    button { margin-right: 5px; }
+  </style>
+</head>
+<body>
+  <h1>Minesweeper</h1>
+  <div class="controls">
+    <button onclick="setDifficulty('easy')">Easy</button>
+    <button onclick="setDifficulty('intermediate')">Intermediate</button>
+    <button onclick="setDifficulty('expert')">Expert</button>
+    <span id="timer">⏱️ 0s</span>
+    <span id="flags">🚩 0/10</span>
+    <button onclick="resetGame()">🔄 Reset</button>
+  </div>
+
+  <div id="board" class="grid"></div>
+
+  <div class="leaderboard">
+    <h2>🏆 Leaderboard - <span id="difficultyLabel">easy</span></h2>
+    <button onclick="setLeaderboardView('week')">This Week</button>
+    <button onclick="setLeaderboardView('month')">This Month</button>
+    <button onclick="setLeaderboardView('all')">All Time</button>
+    <ol id="leaderboardList"></ol>
+  </div>
+
+  <audio id="winAudio" src="/sounds/victory.mp3" preload="auto"></audio>
+  <audio id="loseAudio" src="/sounds/lose.mp3" preload="auto"></audio>
+
+  <script>
+    const difficulties = {
+      easy: { rows: 9, cols: 9, bombs: 10 },
+      intermediate: { rows: 16, cols: 16, bombs: 40 },
+      expert: { rows: 16, cols: 30, bombs: 99 },
+    };
+
+    let difficulty = 'easy';
+    let board = [];
+    let timer = 0;
+    let started = false;
+    let flags = 0;
+    let gameOver = false;
+    let leaderboard = { easy: [], intermediate: [], expert: [] };
+    let leaderboardView = 'all';
+    let interval;
+
+    const boardEl = document.getElementById('board');
+    const timerEl = document.getElementById('timer');
+    const flagsEl = document.getElementById('flags');
+    const difficultyLabel = document.getElementById('difficultyLabel');
+    const leaderboardList = document.getElementById('leaderboardList');
+    const winAudio = document.getElementById('winAudio');
+    const loseAudio = document.getElementById('loseAudio');
+
+    function generateBoard(rows, cols) {
+      return Array(rows * cols).fill(null).map(() => ({
+        revealed: false,
+        flagged: false,
+        value: 0,
+      }));
+    }
+
+    function placeBombs(board, rows, cols, bombs, safeIndex) {
+      const safeZone = new Set([safeIndex, ...getNeighbors(safeIndex, rows, cols)]);
+      let placed = 0;
+      while (placed < bombs) {
+        const index = Math.floor(Math.random() * board.length);
+        if (safeZone.has(index) || board[index].value === "B") continue;
+        board[index].value = "B";
+        placed++;
+        getNeighbors(index, rows, cols).forEach(nIdx => {
+          if (board[nIdx].value !== "B") board[nIdx].value += 1;
+        });
+      }
+    }
+
+    function getNeighbors(index, rows, cols) {
+      const x = index % cols;
+      const y = Math.floor(index / cols);
+      const neighbors = [];
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dy = -1; dy <= 1; dy++) {
+          if (dx === 0 && dy === 0) continue;
+          const nx = x + dx;
+          const ny = y + dy;
+          if (nx >= 0 && nx < cols && ny >= 0 && ny < rows) {
+            neighbors.push(ny * cols + nx);
+          }
+        }
+      }
+      return neighbors;
+    }
+
+    function setDifficulty(level) {
+      difficulty = level;
+      difficultyLabel.textContent = level;
+      resetGame();
+    }
+
+    function resetGame() {
+      const { rows, cols, bombs } = difficulties[difficulty];
+      board = generateBoard(rows, cols);
+      timer = 0;
+      started = false;
+      flags = 0;
+      gameOver = false;
+      clearInterval(interval);
+      timerEl.textContent = `⏱️ 0s`;
+      flagsEl.textContent = `🚩 0/${bombs}`;
+      renderBoard();
+    }
+
+    function renderBoard() {
+      const { rows, cols } = difficulties[difficulty];
+      boardEl.style.gridTemplateColumns = `repeat(${cols}, 30px)`;
+      boardEl.innerHTML = '';
+      board.forEach((cell, idx) => {
+        const btn = document.createElement('div');
+        btn.className = 'cell';
+        if (cell.revealed) {
+          btn.classList.add('revealed');
+          btn.textContent = cell.value === "B" ? "💣" : cell.value || "";
+        } else if (cell.flagged) {
+          btn.textContent = "🚩";
+        }
+        btn.addEventListener('click', () => handleCellClick(idx));
+        btn.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          toggleFlag(idx);
+        });
+        boardEl.appendChild(btn);
+      });
+    }
+
+    function handleCellClick(index) {
+      if (gameOver) return;
+
+      if (!started) {
+        started = true;
+        interval = setInterval(() => {
+          timer++;
+          timerEl.textContent = `⏱️ ${timer}s`;
+        }, 1000);
+        placeBombs(board, difficulties[difficulty].rows, difficulties[difficulty].cols, difficulties[difficulty].bombs, index);
+      }
+
+      const cell = board[index];
+      if (cell.flagged || cell.revealed) return;
+
+      if (cell.value === "B") {
+        cell.revealed = true;
+        gameOver = true;
+        clearInterval(interval);
+        loseAudio.play();
+        alert("💥 Game Over!");
+      } else {
+        reveal(index);
+        checkVictory();
+      }
+      renderBoard();
+    }
+
+    function reveal(index) {
+      const cell = board[index];
+      if (cell.revealed || cell.flagged) return;
+      cell.revealed = true;
+      if (cell.value === 0) {
+        getNeighbors(index, difficulties[difficulty].rows, difficulties[difficulty].cols).forEach(reveal);
+      }
+    }
+
+    function toggleFlag(index) {
+      if (gameOver || board[index].revealed) return;
+      const cell = board[index];
+      cell.flagged = !cell.flagged;
+      flags += cell.flagged ? 1 : -1;
+      flagsEl.textContent = `🚩 ${flags}/${difficulties[difficulty].bombs}`;
+      renderBoard();
+    }
+
+    function checkVictory() {
+      const { rows, cols, bombs } = difficulties[difficulty];
+      const revealedCount = board.filter(c => c.revealed).length;
+      if (revealedCount === rows * cols - bombs) {
+        gameOver = true;
+        clearInterval(interval);
+        winAudio.play();
+        alert("🎉 You Win!");
+        updateLeaderboard();
+      }
+    }
+
+    function updateLeaderboard() {
+      const newEntry = { time: timer, date: new Date().toLocaleString(), timestamp: Date.now() };
+      leaderboard[difficulty].push(newEntry);
+      leaderboard[difficulty].sort((a, b) => a.time - b.time);
+      leaderboard[difficulty] = leaderboard[difficulty].slice(0, 50);
+      renderLeaderboard();
+    }
+
+    function setLeaderboardView(view) {
+      leaderboardView = view;
+      renderLeaderboard();
+    }
+
+    function renderLeaderboard() {
+      const now = Date.now();
+      let entries = leaderboard[difficulty];
+      if (leaderboardView === 'week') {
+        entries = entries.filter(e => now - e.timestamp < 7 * 24 * 60 * 60 * 1000);
+      } else if (leaderboardView === 'month') {
+        entries = entries.filter(e => now - e.timestamp < 30 * 24 * 60 * 60 * 1000);
+      }
+      leaderboardList.innerHTML = entries.map(e => `<li>${e.time}s - ${e.date}</li>`).join('');
+    }
+
+    resetGame();
+  </script>
+</body>
+</html>
